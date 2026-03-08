@@ -1,0 +1,136 @@
+# =============================================================================
+# SERVERLESS FRAMEWORK - FIPE LOADER
+# =============================================================================
+# Configuração para deploy usando Serverless Framework
+#
+# Instalação:
+#   npm install -g serverless
+#
+# Deploy:
+#   serverless deploy
+#
+# Invocação:
+#   serverless invoke -f fipe-loader -p event.json
+# =============================================================================
+
+service: fipe-loader
+
+provider:
+  name: aws
+  runtime: python3.11
+  region: ${opt:region, 'us-east-1'}
+  stage: ${opt:stage, 'prod'}
+  memorySize: 1024
+  timeout: 900
+  
+  environment:
+    DB_HOST: ${env:DB_HOST}
+    DB_PORT: ${env:DB_PORT, '5432'}
+    DB_NAME: ${env:DB_NAME, 'fenix'}
+    DB_USER: ${env:DB_USER}
+    DB_PASSWORD: ${env:DB_PASSWORD}
+    RESEND_API_KEY: ${env:RESEND_API_KEY}
+    EMAIL_FROM: ${env:EMAIL_FROM}
+    EMAIL_TO: ${env:EMAIL_TO}
+    BATCH_SIZE: ${env:BATCH_SIZE, '1000'}
+  
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - logs:CreateLogGroup
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+          Resource: '*'
+        - Effect: Allow
+          Action:
+            - ec2:CreateNetworkInterface
+            - ec2:DescribeNetworkInterfaces
+            - ec2:DeleteNetworkInterface
+          Resource: '*'
+        - Effect: Allow
+          Action:
+            - s3:GetObject
+            - s3:PutObject
+          Resource: 'arn:aws:s3:::fipe-data-bucket/*'
+  
+  vpc:
+    securityGroupIds:
+      - ${env:SECURITY_GROUP_ID}
+    subnetIds:
+      - ${env:SUBNET_ID_1}
+      - ${env:SUBNET_ID_2}
+
+plugins:
+  - serverless-python-requirements
+
+custom:
+  pythonRequirements:
+    dockerizePip: non-linux
+    slim: true
+    strip: false
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!.git/**'
+    - '!.gitignore'
+    - '!README.md'
+    - '!terraform_lambda.tf'
+    - '!build_lambda.sh'
+    - '!event_example.json'
+    - '!modelagem_fipe.sql'
+    - '!README_FIPE_LOADER.md'
+    - 'fipe_loader.py'
+    - 'requirements.txt'
+
+functions:
+  fipe-loader:
+    handler: fipe_loader.lambda_handler
+    description: API para carga de dados FIPE
+    events:
+      # HTTP API (opcional - descomente se precisar de endpoint HTTP)
+      # - http:
+      #     path: /fipe/load
+      #     method: post
+      #     cors: true
+      
+      # EventBridge Scheduler (para execução automática mensal)
+      # - schedule:
+      #     rate: cron(0 10 15 * ? *)  # Dia 15 de cada mês às 10:00
+      #     enabled: false
+      
+      # S3 Trigger (quando um novo arquivo for enviado)
+      # - s3:
+      #     bucket: fipe-data-bucket
+      #     event: s3:ObjectCreated:*
+      #     rules:
+      #       - prefix: uploads/
+      #       - suffix: .xlsx
+
+# Opcional: Configuração de alarmes CloudWatch
+resources:
+  Resources:
+    FipeLoaderLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /aws/lambda/fipe-loader
+        RetentionInDays: 30
+    
+    # Alarme para erros na Lambda
+    FipeLoaderErrorAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: fipe-loader-errors
+        AlarmDescription: Alarme para erros na Lambda FIPE Loader
+        MetricName: Errors
+        Namespace: AWS/Lambda
+        Statistic: Sum
+        Period: 300
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        Dimensions:
+          - Name: FunctionName
+            Value: fipe-loader
